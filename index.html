@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>生日攻擊與雜湊碰撞實驗室</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--txt:#e6edf3;--mut:#8b949e;--acc:#58a6ff;--bad:#f85149;--good:#3fb950;--warn:#d29922}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;line-height:1.6}
+main{max-width:960px;margin:0 auto;padding:16px}
+h1{font-size:1.5rem;margin:.4em 0}.sub{color:var(--mut)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
+.warnbox{border:1px solid var(--warn);background:#2a2108;border-radius:12px;padding:12px 16px;margin:14px 0}
+.bad{color:var(--bad)}.good{color:var(--good)}.mut{color:var(--mut)}
+label{display:block;margin:10px 0 4px;font-weight:600}
+select{width:100%;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0d1117;color:var(--txt);font-size:1rem}
+input[type=range]{width:100%}
+button{background:var(--acc);color:#04101f;border:0;border-radius:8px;padding:10px 18px;font-size:1rem;font-weight:700;cursor:pointer;margin:8px 8px 0 0}
+button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+.mono{font-family:ui-monospace,Menlo,monospace;word-break:break-all;font-size:.92rem}
+canvas{width:100%;height:auto;background:#010409;border:1px solid var(--line);border-radius:8px}
+.meter{height:18px;background:#010409;border:1px solid var(--line);border-radius:9px;overflow:hidden;margin:10px 0}
+.meter>div{height:100%;background:var(--acc);width:0%}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid var(--line);padding:8px;text-align:left}
+.legend span{margin-right:14px;font-weight:600}
+footer{color:var(--mut);font-size:.85rem;padding:24px 4px}
+.big{font-size:1.3rem;font-weight:800}
+</style>
+</head>
+<body>
+<main>
+<h1>🎂 生日攻擊與雜湊碰撞實驗室</h1>
+<p class="sub">23 個人裡有兩人生日相同的機率就超過一半。同樣的數學套在雜湊函數上：要找到兩個輸入產生相同雜湊值（碰撞），需要的嘗試次數約是輸出空間的<strong>平方根</strong>——所以 128 位元雜湊只有約 64 位元的抗碰撞強度。</p>
+
+<div class="warnbox">⚠️ 本頁的即時碰撞搜尋使用<strong>截斷到 12–24 位元</strong>的教學雜湊，故意弱到能在瀏覽器裡撞出來；真實雜湊（SHA-256 等）不可如此破解。本站為防禦性教育用途，請勿用於偽造簽章等未經授權行為。</div>
+
+<section class="card">
+<h2>1️⃣ 碰撞機率計算器</h2>
+<p class="mono">P(碰撞) ≈ 1 − exp(−n(n−1) / 2N)，其中 N = 2<sup>位元數</sup>，n = 已計算的雜湊數量</p>
+<label for="bitsSel">雜湊長度</label>
+<select id="bitsSel">
+<option value="32">32 位元（CRC32 等級）</option>
+<option value="64">64 位元</option>
+<option value="128" selected>128 位元（MD5）</option>
+<option value="160">160 位元（SHA-1）</option>
+<option value="256">256 位元（SHA-256）</option>
+</select>
+<label for="nRange">雜湊數量 n = 10<sup><span id="nExpVal">6</span></sup>（<span id="nVal"></span> 個）</label>
+<input type="range" id="nRange" min="0" max="40" step="0.5" value="6">
+<p>碰撞機率：<span class="big" id="probOut"></span></p>
+<p class="mono" id="expectOut"></p>
+</section>
+
+<section class="card">
+<h2>2️⃣ 機率曲線：32 / 64 / 128 / 256 位元</h2>
+<p class="legend"><span style="color:#f85149">— 32 位元</span><span style="color:#d29922">— 64 位元</span><span style="color:#58a6ff">— 128 位元</span><span style="color:#3fb950">— 256 位元</span></p>
+<canvas id="chart" width="880" height="420" aria-label="碰撞機率對雜湊數量（對數軸）的曲線圖"></canvas>
+<p class="mut">橫軸為雜湊數量（log<sub>10</sub>），縱軸為碰撞機率。每多 1 位元輸出，曲線只右移半格左右——這就是平方根定律：位元數加倍，工作量才平方。</p>
+</section>
+
+<section class="card">
+<h2>3️⃣ 即時碰撞搜尋（截斷雜湊，真的撞給你看）</h2>
+<label for="truncSel">截斷長度（教學用，故意很弱）</label>
+<select id="truncSel">
+<option value="12">12 位元（預期約 80 次）</option>
+<option value="16" selected>16 位元（預期約 321 次）</option>
+<option value="20">20 位元（預期約 1,284 次）</option>
+<option value="24">24 位元（預期約 5,134 次）</option>
+</select>
+<button id="findBtn">🔍 開始搜尋碰撞</button>
+<div class="meter"><div id="findBar"></div></div>
+<p id="findOut" class="mono" aria-live="polite">尚未搜尋。搜尋會逐一雜湊「msg-0、msg-1、…」並記錄看過的值，直到重複出現。</p>
+</section>
+
+<section class="card">
+<h2>4️⃣ 雜湊長度 vs 抗碰撞強度</h2>
+<table>
+<tr><th>雜湊</th><th>輸出長度</th><th>抗碰撞強度</th><th>預期碰撞嘗試 √(πN/2)</th><th>狀態</th></tr>
+<tbody id="sizeTable"></tbody>
+</table>
+<p class="mut">經驗法則：想要 128 位元抗碰撞強度，雜湊輸出至少要 256 位元。MD5（128 位元）與 SHA-1（160 位元）的碰撞早已被實際展示（2017 年 SHA-1「SHAttered」碰撞），不可再用於簽章等需要抗碰撞的場合。</p>
+</section>
+
+<footer>
+<p><strong>免責聲明：</strong>本站僅供教育與防禦性資安學習之用，機率公式為標準近似式，即時搜尋使用故意弱化的截斷教學雜湊。請勿將碰撞技術用於偽造文件、簽章或其他未經授權行為。所有計算皆在本機瀏覽器完成，不蒐集、不上傳任何資料。</p>
+</footer>
+</main>
+
+<script>
+"use strict";
+/* ---------- core pure functions ---------- */
+/* Birthday collision probability: 1 - exp(-n(n-1)/(2N)), N = 2^bits */
+function collisionProb(n, bits){
+  if(n <= 1) return 0;
+  const N = Math.pow(2, bits);
+  const x = n * (n - 1) / (2 * N);
+  return -Math.expm1(-x); // accurate for tiny x
+}
+/* Expected trials to first collision: sqrt(pi * N / 2) */
+function expectedTrials(bits){ return Math.sqrt(Math.PI * Math.pow(2, bits) / 2); }
+/* Approx n needed for target probability p: sqrt(2 N ln(1/(1-p))) */
+function nForProb(p, bits){
+  if(p <= 0) return 0;
+  if(p >= 1) return Infinity;
+  return Math.sqrt(2 * Math.pow(2, bits) * Math.log(1 / (1 - p)));
+}
+function securityBits(bits){ return bits / 2; }
+
+/* FNV-1a 32-bit, truncated to `bits` low bits (teaching hash) */
+function fnv1a(str){
+  let h = 0x811c9dc5;
+  for(let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return h >>> 0;
+}
+function truncatedHash(str, bits){
+  const mask = bits >= 32 ? 0xffffffff : (Math.pow(2, bits) - 1);
+  return (fnv1a(str) & mask) >>> 0;
+}
+/* Deterministic live collision search over "msg-0", "msg-1", ... */
+function findCollision(bits, maxTrials){
+  const seen = new Map();
+  const cap = maxTrials == null ? 5000000 : maxTrials;
+  for(let i = 0; i < cap; i++){
+    const input = "msg-" + i;
+    const h = truncatedHash(input, bits);
+    if(seen.has(h)) return { a: seen.get(h), b: input, hash: h, trials: i + 1 };
+    seen.set(h, input);
+  }
+  return null;
+}
+function formatSci(x){
+  if(!isFinite(x)) return "∞";
+  if(x !== 0 && (Math.abs(x) >= 1e15 || Math.abs(x) < 1e-4)){
+    const e = Math.floor(Math.log10(Math.abs(x)));
+    return (x / Math.pow(10, e)).toFixed(2) + "×10^" + e;
+  }
+  return Math.round(x).toLocaleString("en-US");
+}
+function formatProb(p){
+  if(p === 0) return "0（近乎不可能）";
+  if(p >= 0.999999) return "≈ 100%（幾乎必然）";
+  if(p < 0.0001) return formatSci(p * 100) + "%";
+  return (p * 100).toFixed(p < 0.01 ? 4 : 2) + "%";
+}
+
+/* ---------- UI ---------- */
+const $ = id => document.getElementById(id);
+function updateCalc(){
+  const bits = +$("bitsSel").value, exp = +$("nRange").value, n = Math.pow(10, exp);
+  $("nExpVal").textContent = exp;
+  $("nVal").textContent = formatSci(n);
+  $("probOut").textContent = formatProb(collisionProb(n, bits));
+  $("expectOut").textContent =
+    "預期找到碰撞所需嘗試 √(π·2^" + bits + "/2) ≈ " + formatSci(expectedTrials(bits)) +
+    " 次；50% 機率約需 " + formatSci(nForProb(0.5, bits)) +
+    " 次；抗碰撞強度約 " + securityBits(bits) + " 位元。";
+}
+function drawChart(){
+  const cv = $("chart"), ctx = cv.getContext && cv.getContext("2d");
+  if(!ctx) return;
+  const W = cv.width, H = cv.height, padL = 56, padR = 16, padT = 16, padB = 44;
+  const maxExp = 40;
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#30363d"; ctx.fillStyle = "#8b949e"; ctx.font = "13px system-ui";
+  for(let p = 0; p <= 1.0001; p += 0.25){
+    const y = padT + (1 - p) * (H - padT - padB);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    ctx.fillText(Math.round(p * 100) + "%", 8, y + 4);
+  }
+  for(let e = 0; e <= maxExp; e += 5){
+    const x = padL + e / maxExp * (W - padL - padR);
+    ctx.fillText("10^" + e, x - 14, H - 18);
+  }
+  const series = [[32, "#f85149"], [64, "#d29922"], [128, "#58a6ff"], [256, "#3fb950"]];
+  for(const [bits, color] of series){
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.beginPath();
+    for(let px = 0; px <= W - padL - padR; px += 2){
+      const n = Math.pow(10, px / (W - padL - padR) * maxExp);
+      const y = padT + (1 - collisionProb(n, bits)) * (H - padT - padB);
+      px === 0 ? ctx.moveTo(padL + px, y) : ctx.lineTo(padL + px, y);
+    }
+    ctx.stroke();
+  }
+  ctx.lineWidth = 1;
+}
+let searching = false;
+function search(){
+  if(searching) return;
+  searching = true;
+  const bits = +$("truncSel").value, expected = expectedTrials(bits);
+  const seen = new Map(); let i = 0; const t0 = performance.now();
+  $("findOut").textContent = "搜尋中…（預期約 " + formatSci(expected) + " 次）";
+  (function chunk(){
+    const end = i + 2000;
+    while(i < end){
+      const input = "msg-" + i, h = truncatedHash(input, bits);
+      if(seen.has(h)){
+        const ms = Math.max(1, Math.round(performance.now() - t0));
+        $("findBar").style.width = "100%";
+        $("findOut").innerHTML = "💥 找到碰撞！共嘗試 " + (i + 1).toLocaleString() + " 次（預期約 " +
+          formatSci(expected) + " 次），耗時 " + ms + " ms。<br>「" + seen.get(h) + "」與「" + input +
+          "」的 " + bits + " 位元截斷雜湊同為 0x" + h.toString(16).padStart(Math.ceil(bits / 4), "0") +
+          "（" + h + "）。<br><span class='mut'>真實 SHA-256 有 256 位元，預期嘗試約 2×10^38 次，無法這樣撞出來。</span>";
+        searching = false; return;
+      }
+      seen.set(h, input); i++;
+    }
+    $("findBar").style.width = Math.min(99, i / (expected * 3) * 100) + "%";
+    $("findOut").textContent = "搜尋中… 已嘗試 " + i.toLocaleString() + " 次（預期約 " + formatSci(expected) + " 次）";
+    setTimeout(chunk, 0);
+  })();
+}
+function buildTable(){
+  const rows = [
+    ["CRC32 / 截斷雜湊", 32, "❌ 秒破"],
+    ["64 位元雜湊", 64, "❌ 可行"],
+    ["MD5", 128, "❌ 碰撞已實證"],
+    ["SHA-1", 160, "❌ SHAttered (2017)"],
+    ["SHA-256", 256, "✅ 目前安全"],
+    ["SHA-512", 512, "✅ 安全"]
+  ];
+  $("sizeTable").innerHTML = rows.map(([name, bits, status]) =>
+    "<tr><td>" + name + "</td><td>" + bits + " 位元</td><td>" + securityBits(bits) + " 位元</td><td>≈ " +
+    formatSci(expectedTrials(bits)) + "</td><td>" + status + "</td></tr>").join("");
+}
+$("bitsSel").addEventListener("change", updateCalc);
+$("nRange").addEventListener("input", updateCalc);
+$("findBtn").addEventListener("click", search);
+updateCalc(); drawChart(); buildTable();
+
+window.__app = { collisionProb, expectedTrials, nForProb, securityBits, fnv1a, truncatedHash, findCollision, formatSci, formatProb };
+</script>
+</body>
+</html>
